@@ -294,6 +294,83 @@ with tab_semana_equipo:
 
     else:
         st.info("No hay suficiente información en el rango de fechas actual.")
+ # --- 4. CONTROL POR SEMANA, EQUIPO Y PAÍS ---
+    st.markdown("---")
+    st.write("#### 🌍 Control Semanal por País y Equipo")
+    st.caption("Detecta qué equipos por país tienen 0 registros en semanas específicas.")
+
+    # Obtener solo las combinaciones reales de (País, Equipo) según filtros activos
+    df_paises_equipos = df[['País', 'Equipo']].drop_duplicates()
+    if f_pais:
+        df_paises_equipos = df_paises_equipos[df_paises_equipos['País'].isin(f_pais)]
+    if f_equipo:
+        df_paises_equipos = df_paises_equipos[df_paises_equipos['Equipo'].isin(f_equipo)]
+
+    pares_validos = list(df_paises_equipos.itertuples(index=False, name=None))
+
+    if pares_validos:
+        # Matriz completa: Semanas x combinaciones reales de (País, Equipo)
+        idx_ep = pd.MultiIndex.from_tuples(
+            [(sem, pais, eq) for sem in semanas_unicas for (pais, eq) in pares_validos],
+            names=['Inicio_Semana_dt', 'País', 'Equipo']
+        )
+
+        df_grouped_ep = (
+            df_se_filtered
+            .groupby(['Inicio_Semana_dt', 'País', 'Equipo'])
+            .size()
+            .reindex(idx_ep, fill_value=0)
+            .reset_index(name='Registros')
+        )
+
+        df_grouped_ep['Semana_Label'] = df_grouped_ep['Inicio_Semana_dt'].dt.strftime('%d/%m/%Y')
+        df_grouped_ep['País_Equipo'] = df_grouped_ep['País'] + " | " + df_grouped_ep['Equipo']
+
+        # 4.1 Mapa de calor combinado (País | Equipo vs Semana)
+        pivot_ep = (
+            df_grouped_ep
+            .pivot(index='País_Equipo', columns='Semana_Label', values='Registros')
+            .fillna(0)
+            .reindex(columns=semanas_ordenadas_labels)
+            .sort_index()
+        )
+
+        fig_hm_ep = px.imshow(
+            pivot_ep,
+            text_auto=True,
+            color_continuous_scale="Reds_r" if modo_conteo == "Todos los Estados (Evaluación de cumplimiento)" else "Greens",
+            labels=dict(x="Semana (Inicio Lunes)", y="País | Equipo", color="Registros"),
+            aspect="auto"
+        )
+        fig_hm_ep.update_xaxes(type='category', categoryorder='array', categoryarray=semanas_ordenadas_labels)
+        st.plotly_chart(fig_hm_ep, use_container_width=True)
+
+        # 4.2 Gráfico de barras facetado por País
+        fig_facet_ep = px.bar(
+            df_grouped_ep,
+            x='Semana_Label',
+            y='Registros',
+            color='Equipo',
+            facet_col='País',
+            facet_col_wrap=2,
+            barmode='group',
+            labels={'Semana_Label': 'Semana', 'Registros': 'Cantidad'}
+        )
+        fig_facet_ep.update_xaxes(type='category', categoryorder='array', categoryarray=semanas_ordenadas_labels)
+        st.plotly_chart(fig_facet_ep, use_container_width=True)
+
+        # 4.3 Tabla de Alertas: combinaciones con 0 registros
+        df_faltantes = df_grouped_ep[df_grouped_ep['Registros'] == 0][['Semana_Label', 'País', 'Equipo']]
+        if not df_faltantes.empty:
+            st.warning(f"⚠️ Se detectaron {len(df_faltantes)} combinaciones Semana / País / Equipo sin registros:")
+            st.dataframe(
+                df_faltantes.rename(columns={'Semana_Label': 'Semana'}),
+                use_container_width=True,
+                hide_index=True
+            )
+        else:
+            st.success("✅ Todos los equipos en cada país tienen al menos 1 registro en todas las semanas.")
+
 
 # ==========================================
 # PESTAÑA 3: FICHA INDIVIDUAL
